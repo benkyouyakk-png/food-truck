@@ -1,14 +1,13 @@
 import { NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
-import nodemailer from "nodemailer";
-
-const supabase = createClient(
-  process.env.NEXT_PUBLIC_SUPABASE_URL!,
-  process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!
-);
 
 export async function POST(request: Request) {
   try {
+    const supabase = createClient(
+      process.env.NEXT_PUBLIC_SUPABASE_URL!,
+      process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!
+    );
+
     const body = await request.json();
     const {
       name,
@@ -23,7 +22,7 @@ export async function POST(request: Request) {
       note,
     } = body;
 
-    // 1. ローカル Supabase の orders テーブルに保存
+    // 1. Supabase の orders テーブルに保存
     const { error: dbError } = await supabase.from("orders").insert([
       {
         customer_name: name,
@@ -46,7 +45,7 @@ export async function POST(request: Request) {
       );
     }
 
-    // 2. Gmail（nodemailer）でメール送信（設定されている場合のみ実行）
+    // 2. メール送信（必要な時だけ nodemailer を読み込む）
     const gmailUser = process.env.GMAIL_USER;
     const gmailPass = process.env.GMAIL_APP_PASSWORD;
 
@@ -56,7 +55,8 @@ export async function POST(request: Request) {
       !gmailUser.includes("あなたのGmail") &&
       !gmailPass.includes("16桁")
     ) {
-      const transporter = nodemailer.createTransport({
+      const nodemailer = await import("nodemailer");
+      const transporter = nodemailer.default.createTransport({
         service: "gmail",
         auth: {
           user: gmailUser,
@@ -64,16 +64,19 @@ export async function POST(request: Request) {
         },
       });
 
+      const orderLine = body.isMultiMenu
+        ? `${menuName}（合計 ${quantity}点）`
+        : `${menuName} × ${quantity}${unit || "個"}`;
+
       const orderSummary = `
 ■ お名前：${name} 様
 ■ お電話番号：${phone}
 ■ 受取希望日時：${date} ${time}
-■ ご注文内容：${menuName} × ${quantity}${unit || "個"}
+■ ご注文内容：${orderLine}
 ■ お支払い予定金額：¥${totalPrice.toLocaleString()}（税込）
 ■ 備考：${note || "なし"}
       `.trim();
 
-      // お店（自分）への通知メール
       await transporter.sendMail({
         from: `"注文予約システム" <${gmailUser}>`,
         to: gmailUser,
@@ -81,7 +84,6 @@ export async function POST(request: Request) {
         text: `ホームページから新しいご注文・ご予約が入りました。\n\n${orderSummary}`,
       });
 
-      // お客様がメールアドレスを入力していた場合は自動返信メールも送信
       if (email) {
         await transporter.sendMail({
           from: `"当店ご予約受付" <${gmailUser}>`,
